@@ -29,6 +29,16 @@ const APPS = [
     available: true,
   },
   {
+    id: "lottery",
+    label: "Lottery Tracker",
+    description: "Track PA Lottery tickets",
+    emoji: "🎰",
+    accent: "rgba(234,179,8,0.18)",
+    border: "rgba(234,179,8,0.35)",
+    href: "/personal/lottery-ticket",
+    available: true,
+  },
+  {
     id: "links",
     label: "Link Vault",
     description: "Coming soon",

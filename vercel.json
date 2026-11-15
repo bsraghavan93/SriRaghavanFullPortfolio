@@ -1,3 +1,9 @@
 {
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "crons": [
+    { "path": "/api/lottery/check-tickets", "schedule": "30 1 * * 1,3,6" },
+    { "path": "/api/lottery/check-tickets", "schedule": "30 2 * * 2,5" },
+    { "path": "/api/lottery/check-tickets", "schedule": "30 1 * * *" }
+  ]
 }
+
