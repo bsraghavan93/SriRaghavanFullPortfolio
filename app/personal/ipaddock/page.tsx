@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Volume2, VolumeX, WifiOff, X, Plus, Trash2, LayoutGrid, ChevronLeft, ChevronRight } from "lucide-react";
