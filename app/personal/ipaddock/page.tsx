@@ -252,6 +252,149 @@ function xhrGet(url: string, onOk: (d: unknown) => void, onErr: () => void) {
   try { xhr.send(); } catch { onErr(); }
 }
 
+// ── Internet speed test widget ─────────────────────────────────────────────
+// Uses Cloudflare's public speed-test endpoints (CORS-open, no key needed):
+//   GET  /__down?bytes=N  -> streams N bytes of data
+//   POST /__up            -> swallows the request body
+// We time the transfer via XHR progress events and cap each phase so a slow
+// connection can't hang the widget. XHR (not fetch streaming) keeps it working
+// on older iPad Safari.
+const SPEED_DOWN_URL = "https://speed.cloudflare.com/__down?bytes=25000000";
+const SPEED_UP_URL   = "https://speed.cloudflare.com/__up";
+const SPEED_MAX_MS   = 6000;
+
+function measureTransfer(
+  kind: "down" | "up",
+  onProgress: (mbps: number) => void,
+  onDone: (mbps: number | null) => void,
+) {
+  const xhr = new XMLHttpRequest();
+  const target = kind === "up" ? xhr.upload : xhr;
+  let t0 = 0, last = 0, finished = false;
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    onDone(last > 0 ? last : null);
+  };
+  const tick = (loaded: number) => {
+    const now = performance.now();
+    if (!t0) { t0 = now; return; } // start the clock at first byte
+    const sec = (now - t0) / 1000;
+    if (sec < 0.15) return;        // ignore the noisy first instants
+    last = (loaded * 8) / 1e6 / sec;
+    onProgress(last);
+    if (now - t0 > SPEED_MAX_MS) { try { xhr.abort(); } catch {} finish(); }
+  };
+
+  target.onprogress = (e: ProgressEvent) => tick(e.loaded);
+  xhr.onload  = finish;
+  xhr.onabort = finish;
+  xhr.onerror = () => { if (!finished) { finished = true; onDone(last > 0 ? last : null); } };
+
+  try {
+    if (kind === "down") {
+      xhr.open("GET", `${SPEED_DOWN_URL}&r=${Date.now()}`, true);
+      xhr.send();
+    } else {
+      xhr.open("POST", `${SPEED_UP_URL}?r=${Date.now()}`, true);
+      xhr.send(new Uint8Array(12_000_000));
+    }
+  } catch { onDone(null); }
+}
+
+const fmtMbps = (v: number | null) =>
+  v === null ? "—" : v >= 100 ? Math.round(v).toString() : v.toFixed(1);
+
+function SpeedWidget() {
+  const [phase, setPhase] = useState<"idle" | "down" | "up" | "done" | "error">("idle");
+  const [down, setDown] = useState<number | null>(null);
+  const [up,   setUp]   = useState<number | null>(null);
+  const busy = phase === "down" || phase === "up";
+
+  const run = () => {
+    if (busy) return;
+    setDown(null); setUp(null); setPhase("down");
+    measureTransfer("down", v => setDown(v), d => {
+      setDown(d);
+      setPhase("up");
+      measureTransfer("up", v => setUp(v), u => {
+        setUp(u);
+        setPhase(d === null && u === null ? "error" : "done");
+      });
+    });
+  };
+
+  const labelStyle: React.CSSProperties = {
+    fontSize: "clamp(8px,min(0.95vw,1.1vh),12px)", letterSpacing: "0.28em",
+    textTransform: "uppercase", color: T.muted, fontWeight: 600,
+  };
+  const unitStyle: React.CSSProperties = {
+    fontSize: "clamp(8px,min(1vw,1.2vh),12px)", letterSpacing: "0.18em",
+    color: T.muted, fontWeight: 600, marginLeft: 6,
+  };
+
+  return (
+    <div
+      onClick={run}
+      style={{
+        ...card, flex: "0 0 auto", position: "relative", overflow: "hidden", cursor: "pointer",
+        minHeight: "clamp(84px,14vh,150px)", padding: "clamp(8px,1.4vh,16px) clamp(12px,1.6vw,20px)",
+        display: "flex", flexDirection: "column", justifyContent: "space-between",
+        touchAction: "manipulation", WebkitTapHighlightColor: "transparent",
+        boxShadow: busy ? "0 0 28px rgba(124,90,245,0.28)" : "none",
+        transition: "box-shadow 0.3s ease",
+      }}
+    >
+      {/* soft violet glow, same family as the clock orbs */}
+      <div style={{ position:"absolute", inset:0, pointerEvents:"none", background:"radial-gradient(ellipse at 15% 20%, rgba(124,90,245,0.16), transparent 60%)" }} />
+      {busy && (
+        <div style={{ position:"absolute", left:0, right:0, top:0, height:"40%", pointerEvents:"none", background:"linear-gradient(180deg, transparent, rgba(167,139,250,0.14), transparent)", animation:"scan-line 1.8s linear infinite" }} />
+      )}
+
+      {/* Download — large */}
+      <div style={{ position:"relative" }}>
+        <div style={{ ...labelStyle, color: phase === "down" ? "#a78bfa" : T.muted }}>
+          {phase === "down" ? "Download · testing" : "Download"}
+        </div>
+        <div style={{ display:"flex", alignItems:"baseline", marginTop:2 }}>
+          <span style={{
+            fontSize: "clamp(26px,min(4.4vw,5.6vh),56px)", fontWeight: 800, lineHeight: 1.05,
+            letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums",
+            background: "linear-gradient(90deg,#c4b5fd,#7c5af5 60%,#60a5fa)",
+            WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent",
+            filter: "drop-shadow(0 0 12px rgba(124,90,245,0.55))",
+            opacity: phase === "idle" ? 0.35 : 1,
+          }}>{phase === "idle" ? "—" : fmtMbps(down)}</span>
+          <span style={unitStyle}>Mbps</span>
+        </div>
+      </div>
+
+      {/* Upload — small */}
+      <div style={{ position:"relative", display:"flex", alignItems:"baseline", gap:10 }}>
+        <span style={{ ...labelStyle, color: phase === "up" ? "#f472b6" : T.muted }}>
+          {phase === "up" ? "Upload · testing" : "Upload"}
+        </span>
+        <span style={{ marginLeft:"auto", display:"flex", alignItems:"baseline" }}>
+          <span style={{
+            fontSize: "clamp(14px,min(2vw,2.6vh),26px)", fontWeight: 700, color: "#f472b6",
+            textShadow: "0 0 10px rgba(244,114,182,0.5)", fontVariantNumeric: "tabular-nums",
+            opacity: phase === "idle" ? 0.35 : 1,
+          }}>{phase === "idle" || phase === "down" ? "—" : fmtMbps(up)}</span>
+          <span style={unitStyle}>Mbps</span>
+        </span>
+      </div>
+
+      {phase === "idle" && (
+        <div style={{ position:"absolute", top:"clamp(8px,1.4vh,16px)", right:"clamp(12px,1.6vw,20px)", ...labelStyle, fontSize:"clamp(7px,min(0.8vw,0.95vh),10px)", opacity:0.6 }}>Tap to test</div>
+      )}
+      {phase === "error" && (
+        <div style={{ position:"absolute", top:"clamp(8px,1.4vh,16px)", right:"clamp(12px,1.6vw,20px)", ...labelStyle, color:"#f87171" }}>Offline</div>
+      )}
+    </div>
+  );
+}
+
 function openMain(url: string) {
   window.open(url, "_blank", "left=100,top=100,width=1366,height=900,noopener,noreferrer");
 }
@@ -1309,6 +1452,8 @@ export default function IpadDockPage() {
                 </div>
               );
             })}
+
+            <SpeedWidget />
           </div>
         </div>
 
